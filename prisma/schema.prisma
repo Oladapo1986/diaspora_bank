@@ -1,0 +1,240 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// User Model
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  clerkId       String?   @unique
+  name          String
+  kycStatus     KYCStatus @default(UNVERIFIED)
+  role          UserRole  @default(USER)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // Relations
+  wallets       Wallet[]
+  sentTransfers Transaction[] @relation("SenderTransactions")
+  receivedTransfers Transaction[] @relation("RecipientTransactions")
+  ledgerEntries LedgerEntry[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+  pendingTransfers PendingTransfer[]
+  
+  @@index([email])
+  @@index([clerkId])
+}
+
+// Wallet Model - One per user per currency
+model Wallet {
+  id        String   @id @default(cuid())
+  userId    String
+  currency  Currency
+  balance   Decimal  @default(0) @db.Decimal(20, 2)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, currency])
+  @@index([userId])
+}
+
+// Transaction Model
+model Transaction {
+  id              String            @id @default(cuid())
+  idempotencyKey  String            @unique
+  fromUserId      String
+  toUserId        String
+  fromCurrency    Currency
+  toCurrency      Currency
+  fromAmount      Decimal           @db.Decimal(20, 2)
+  toAmount        Decimal           @db.Decimal(20, 2)
+  fxRate          Decimal           @db.Decimal(20, 6)
+  feeAmount       Decimal           @default(0) @db.Decimal(20, 2)
+  feeCurrency     Currency
+  feeType         FeeType
+  status          TransactionStatus @default(PENDING)
+  description     String?
+  createdAt       DateTime          @default(now())
+  completedAt     DateTime?
+  
+  sender    User @relation("SenderTransactions", fields: [fromUserId], references: [id])
+  recipient User @relation("RecipientTransactions", fields: [toUserId], references: [id])
+  
+  ledgerEntries LedgerEntry[]
+  
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// Double-Entry Ledger
+model LedgerEntry {
+  id            String      @id @default(cuid())
+  transactionId String
+  userId        String
+  currency      Currency
+  entryType     EntryType
+  amount        Decimal     @db.Decimal(20, 2)
+  balanceBefore Decimal     @db.Decimal(20, 2)
+  balanceAfter  Decimal     @db.Decimal(20, 2)
+  description   String?
+  createdAt     DateTime    @default(now())
+  
+  transaction Transaction @relation(fields: [transactionId], references: [id])
+  user        User        @relation(fields: [userId], references: [id])
+  
+  @@index([transactionId])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+// Pending Transfers (for non-existent recipients)
+model PendingTransfer {
+  id             String   @id @default(cuid())
+  senderUserId   String
+  recipientEmail String
+  currency       Currency
+  amount         Decimal  @db.Decimal(20, 2)
+  status         String   @default("UNCLAIMED")
+  claimedAt      DateTime?
+  createdAt      DateTime @default(now())
+  expiresAt      DateTime
+  
+  sender User @relation(fields: [senderUserId], references: [id])
+  
+  @@index([recipientEmail])
+  @@index([status])
+}
+
+// FX Rates
+model FXRate {
+  id           String   @id @default(cuid())
+  fromCurrency Currency
+  toCurrency   Currency
+  rate         Decimal  @db.Decimal(20, 6)
+  spread       Decimal  @default(0.01) @db.Decimal(5, 4)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@unique([fromCurrency, toCurrency])
+  @@index([isActive])
+}
+
+// Fee Configuration
+model FeeConfig {
+  id              String   @id @default(cuid())
+  name            String
+  feeType         FeeType
+  flatFee         Decimal? @db.Decimal(20, 2)
+  percentageFee   Decimal? @db.Decimal(5, 4)
+  minFee          Decimal? @db.Decimal(20, 2)
+  maxFee          Decimal? @db.Decimal(20, 2)
+  currency        Currency
+  fromCurrency    Currency?
+  toCurrency      Currency?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@index([isActive])
+}
+
+// KYC Limits
+model KYCLimit {
+  id          String    @id @default(cuid())
+  kycStatus   KYCStatus @unique
+  dailyLimit  Decimal   @db.Decimal(20, 2)
+  monthlyLimit Decimal  @db.Decimal(20, 2)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// Notifications
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId, isRead])
+  @@index([createdAt])
+}
+
+// Audit Logs
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  action      String
+  entityType  String
+  entityId    String?
+  oldValues   Json?
+  newValues   Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+  
+  user User? @relation(fields: [userId], references: [id])
+  
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+// Enums
+enum Currency {
+  USD
+  GBP
+  EUR
+  CAD
+  AUD
+  AED
+  NGN
+}
+
+enum KYCStatus {
+  UNVERIFIED
+  BASIC
+  FULLY_VERIFIED
+}
+
+enum UserRole {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum TransactionStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum EntryType {
+  DEBIT
+  CREDIT
+}
+
+enum FeeType {
+  TRANSFER_FEE
+  FX_SPREAD
+  FLAT_FEE
+  PERCENTAGE_FEE
+}
