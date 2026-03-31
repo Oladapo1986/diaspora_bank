@@ -1,24 +1,38 @@
-import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+// app/layout.tsx
+import type { Metadata } from 'next'
+import type { ReactNode } from 'react'
+import { Inter } from 'next/font/google'
 import { ClerkProvider } from '@clerk/nextjs'
-import "./global.css";
+import { BRAND } from '@/config/brand'
+import './global.css'
 
-const inter = Inter({ subsets: ["latin"] });
+/*
+  Inter is used to match the brand's visual identity.
+  Subset to latin only — keeps the font bundle minimal.
+  display: swap prevents invisible text during font load.
+*/
+const brandFont = Inter({
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-brand',
+})
 
 export const metadata: Metadata = {
-  title: "Diaspora Bank - Send Money Home",
-  description: "Low-cost remittances for Africans abroad",
-};
+  title:       `${BRAND.name} — ${BRAND.tagline}`,
+  description: BRAND.description,
+}
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode
-}) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <ClerkProvider>
-      <html lang="en" data-theme="light">
-        <body className={inter.className}>{children}</body>
+      <html
+        lang="en"
+        className={brandFont.variable}
+        suppressHydrationWarning
+      >
+        <body className="font-sans antialiased">
+          {children}
+        </body>
       </html>
     </ClerkProvider>
   )

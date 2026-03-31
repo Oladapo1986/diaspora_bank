@@ -1,14 +1,15 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { currentUser } from '@clerk/nextjs/server'
 import { TransactionService } from '@/services/transaction.service'
 import { prisma } from '@/lib/prisma'
+import { forbidden, internalServerError, getErrorMessage, unauthorized, notFound } from '@/lib/response'
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const clerkUser = await currentUser()
     
     if (!clerkUser) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+      return unauthorized()
     }
 
     // Get user from database and check if admin
@@ -16,19 +17,20 @@ export async function GET(request: NextRequest) {
       where: { clerkId: clerkUser.id },
     })
 
-    if (!user || (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN')) {
-      return NextResponse.json({ error: 'Forbidden - Admin access required' }, { status: 403 })
+    if (!user) {
+      return notFound('User not found')
+    }
+
+    if (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
+      return forbidden('Admin access required')
     }
 
     // Get all transactions
     const transactions = await TransactionService.getAllTransactions(100)
 
     return NextResponse.json({ transactions })
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Admin transactions API error:', error)
-    return NextResponse.json(
-      { error: error.message || 'Internal server error' },
-      { status: 500 }
-    )
+    return internalServerError(getErrorMessage(error))
   }
 }

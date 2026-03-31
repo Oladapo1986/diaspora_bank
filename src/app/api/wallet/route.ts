@@ -1,41 +1,19 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { currentUser } from '@clerk/nextjs/server'
+// app/api/wallets/route.ts
+import { NextResponse } from 'next/server'
 import { WalletService } from '@/services/wallet'
-import { prisma } from '@/lib/prisma'
+import { getAuthenticatedUser } from '@/lib/auth'
+import { unauthorized, internalServerError } from '@/lib/response'
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    // Get authenticated user
-    const clerkUser = await currentUser()
-    
-    if (!clerkUser) {
-      return NextResponse.json(
-        { error: 'Unauthorized' },
-        { status: 401 }
-      )
-    }
+    const user = await getAuthenticatedUser()
+    if (!user) return unauthorized()
 
-    // Get user from database
-    const user = await prisma.user.findUnique({
-      where: { clerkId: clerkUser.id },
-    })
-
-    if (!user) {
-      return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
-      )
-    }
-
-    // Get wallet summary
     const summary = await WalletService.getWalletSummary(user.id)
 
     return NextResponse.json(summary)
-  } catch (error: any) {
-    console.error('Wallets API error:', error)
-    return NextResponse.json(
-      { error: error.message || 'Internal server error' },
-      { status: 500 }
-    )
+  } catch (error) {
+    console.error('Wallet summary fetch failed:', { error })
+    return internalServerError()
   }
 }

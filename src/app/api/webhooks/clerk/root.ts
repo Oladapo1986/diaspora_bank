@@ -1,79 +1,55 @@
-import { Webhook } from 'svix'
+// app/api/webhooks/clerk/route.ts
 import { headers } from 'next/headers'
-import { WebhookEvent } from '@clerk/nextjs/server'
-import { prisma } from '@/lib/prisma'
-import { WalletService } from '@/services/wallet'
-import { NotificationService } from '@/services/notification.service'
-import { TransactionService } from '@/services/transaction.service'
+import { verifyWebhookEvent } from '@/lib/svix'
+import { provisionNewUser } from '@/lib/provision-user'
 
 export async function POST(req: Request) {
-  const WEBHOOK_SECRET = process.env.CLERK_WEBHOOK_SECRET
-
-  if (!WEBHOOK_SECRET) {
-    throw new Error('Please add CLERK_WEBHOOK_SECRET to .env')
-  }
-
-  // Get the headers
   const headerPayload = await headers()
-  const svix_id = headerPayload.get('svix-id')
-  const svix_timestamp = headerPayload.get('svix-timestamp')
-  const svix_signature = headerPayload.get('svix-signature')
 
-  if (!svix_id || !svix_timestamp || !svix_signature) {
-    return new Response('Error: Missing svix headers', { status: 400 })
+  const svixId        = headerPayload.get('svix-id')
+  const svixTimestamp = headerPayload.get('svix-timestamp')
+  const svixSignature = headerPayload.get('svix-signature')
+
+  if (!svixId || !svixTimestamp || !svixSignature) {
+    return new Response('Missing svix headers', { status: 400 })
   }
 
-  const payload = await req.json()
-  const body = JSON.stringify(payload)
+  const body = JSON.stringify(await req.json())
 
-  const wh = new Webhook(WEBHOOK_SECRET)
-
-  let evt: WebhookEvent
-
+  let evt
   try {
-    evt = wh.verify(body, {
-      'svix-id': svix_id,
-      'svix-timestamp': svix_timestamp,
-      'svix-signature': svix_signature,
-    }) as WebhookEvent
-  } catch (err) {
-    console.error('Error verifying webhook:', err)
-    return new Response('Error: Verification failed', { status: 400 })
+    evt = verifyWebhookEvent(body, {
+      'svix-id':        svixId,
+      'svix-timestamp': svixTimestamp,
+      'svix-signature': svixSignature,
+    })
+  } catch {
+    return new Response('Webhook verification failed', { status: 400 })
   }
 
-  const eventType = evt.type
+  if (evt.type === 'user.created') {
+    const data = evt.data as {
+      id: string
+      email_addresses?: Array<{ email_address?: string }>
+      first_name?: string
+      last_name?: string
+    }
 
-  if (eventType === 'user.created') {
-    const { id, email_addresses, first_name, last_name } = evt.data
+    const { id, email_addresses, first_name, last_name } = data
+    const email = email_addresses?.[0]?.email_address
+
+    if (!email) {
+      console.error('user.created event missing email', { clerkId: id })
+      return new Response('Missing email address', { status: 400 })
+    }
 
     try {
-      // Create user in database
-      const user = await prisma.user.create({
-        data: {
-          clerkId: id,
-          email: email_addresses[0].email_address,
-          name: `${first_name || ''} ${last_name || ''}`.trim() || 'User',
-          kycStatus: 'UNVERIFIED',
-          role: 'USER',
-        },
-      })
-
-      // Create wallets for user
-      await WalletService.createUserWallets(user.id)
-
-      // Check for pending transfers
-      await TransactionService.claimPendingTransfers(
-        user.id,
-        email_addresses[0].email_address
-      )
-
-      // Send welcome notification
-      await NotificationService.sendWelcomeNotification(user.id, user.name)
+      await provisionNewUser(id, email, first_name ?? undefined, last_name ?? undefined)
     } catch (error) {
-      console.error('Error creating user:', error)
-      return new Response('Error: Failed to create user', { status: 500 })
+      console.error('User provisioning failed:', { clerkId: id, error })
+      return new Response('Failed to provision user', { status: 500 })
     }
   }
 
-  return new Response('Webhook processed', { status: 200 })
+  return new Response('OK', { status: 200 })
 }

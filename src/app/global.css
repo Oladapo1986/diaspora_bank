@@ -1,53 +1,94 @@
+/* ============================================================
+   Tailwind layers
+   ============================================================ */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+
+/* ============================================================
+   Design tokens
+   ============================================================ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Surface colours */
+  --color-bg-primary:   #ffffff;
+  --color-text-primary: #171717;
+
+  /* Scrollbar */
+  --color-scrollbar-track: #f1f1f1;
+  --color-scrollbar-thumb: #a0a0a0;
+  --color-scrollbar-thumb-hover: #555555;
+
+  /* Motion */
+  --transition-duration: 200ms;
+  --transition-easing:   ease-in-out;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --color-bg-primary:   #0a0a0a;
+    --color-text-primary: #ededed;
+
+    --color-scrollbar-track:       #1a1a1a;
+    --color-scrollbar-thumb:       #444444;
+    --color-scrollbar-thumb-hover: #666666;
   }
 }
 
+
+/* ============================================================
+   Base styles
+   ============================================================ */
 body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  color:       var(--color-text-primary);
+  background:  var(--color-bg-primary);
+  font-family: var(--font-brand), system-ui, ui-sans-serif, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
 
-@layer utilities {
-  .text-balance {
-    text-wrap: balance;
-  }
-}
 
-/* Custom scrollbar */
+/* ============================================================
+   Scrollbar
+   ============================================================ */
 ::-webkit-scrollbar {
-  width: 8px;
+  width:  8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f1f1;
+  background: var(--color-scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #888;
+  background:    var(--color-scrollbar-thumb);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #555;
+  background: var(--color-scrollbar-thumb-hover);
 }
 
-/* Smooth transitions */
-* {
-  transition-property: background-color, border-color, color, fill, stroke;
-  transition-duration: 200ms;
-  transition-timing-function: ease-in-out;
+
+/* ============================================================
+   Utilities
+   ============================================================ */
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  /* 
+    Apply transitions only to elements that explicitly opt in.
+    Usage: add class="transition-colors" via Tailwind, or
+    apply .transitioning to any element that needs it.
+    Avoid the global * selector — it animates layout, SVGs,
+    and form elements unintentionally.
+  */
+  .transition-ui {
+    transition-property:        background-color, border-color, color, fill, stroke;
+    transition-duration:        var(--transition-duration);
+    transition-timing-function: var(--transition-easing);
+  }
 }

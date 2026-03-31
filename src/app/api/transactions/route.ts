@@ -1,14 +1,15 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { currentUser } from '@clerk/nextjs/server'
 import { TransactionService } from '@/services/transaction.service'
 import { prisma } from '@/lib/prisma'
+import { internalServerError, unauthorized, notFound, getErrorMessage } from '@/lib/response'
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const clerkUser = await currentUser()
     
     if (!clerkUser) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+      return unauthorized()
     }
 
     const user = await prisma.user.findUnique({
@@ -16,16 +17,13 @@ export async function GET(request: NextRequest) {
     })
 
     if (!user) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 })
+      return notFound('User not found')
     }
 
     const transactions = await TransactionService.getUserTransactions(user.id)
 
     return NextResponse.json({ transactions })
-  } catch (error: any) {
-    return NextResponse.json(
-      { error: error.message || 'Internal server error' },
-      { status: 500 }
-    )
+  } catch (error: unknown) {
+    return internalServerError(getErrorMessage(error))
   }
 }

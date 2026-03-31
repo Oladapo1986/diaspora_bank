@@ -1,14 +1,14 @@
-import js from '@eslint/js';
-import globals from 'globals';
-import react from 'eslint-plugin-react';
-import tseslint from 'typescript-eslint';
+import tsPlugin from '@typescript-eslint/eslint-plugin'
+import tsParser from '@typescript-eslint/parser'
 
 export default [
-  { ignores: ['.next/**', 'out/**', 'build/**', 'node_modules/**', 'dist/**'] },
   {
-    files: ['**/*.{js,jsx,mjs,cjs,ts,tsx}'],
+    ignores: ['.next/**', 'node_modules/**', 'dist/**', 'build/**', 'public/**', '.git/**'],
+  },
+  {
+    files: ['src/**/*.{js,jsx,ts,tsx}'],
     languageOptions: {
-      parser: tseslint.parser,
+      parser: tsParser,
       parserOptions: {
         ecmaVersion: 'latest',
         sourceType: 'module',
@@ -16,17 +16,14 @@ export default [
           jsx: true,
         },
       },
-      globals: {
-        ...globals.browser,
-        ...globals.node,
-      },
     },
     plugins: {
-      react,
-      '@typescript-eslint': tseslint.plugin,
+      '@typescript-eslint': tsPlugin,
     },
     rules: {
-      'react/react-in-jsx-scope': 'off',
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/explicit-module-boundary-types': 'off',
     },
   },
-];
+]

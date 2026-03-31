@@ -1,20 +1,19 @@
+// app/sign-up/page.tsx
 import { SignUp } from '@clerk/nextjs'
+import { AuthPageLayout } from '@/components/auth/auth-page-layout'
+import { CLERK_CARD_APPEARANCE } from '@/lib/clerk-appearance'
+
+const SIGN_UP_CONFIG: Partial<React.ComponentProps<typeof SignUp>> = {
+  routing: 'path',
+  path: '/sign-up',
+  signInUrl: '/sign-in',
+  afterSignUpUrl: '/dashboard',
+}
 
 export default function SignUpPage() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-linear-to-br from-blue-50 to-indigo-100">
-      <SignUp 
-        appearance={{
-          elements: {
-            rootBox: "mx-auto",
-            card: "shadow-lg"
-          }
-        }}
-        routing="path"
-        path="/sign-up"
-        signInUrl="/sign-in"
-        redirectUrl="/dashboard"
-      />
-    </div>
+    <AuthPageLayout>
+      <SignUp appearance={CLERK_CARD_APPEARANCE} {...SIGN_UP_CONFIG} />
+    </AuthPageLayout>
   )
 }

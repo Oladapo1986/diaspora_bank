@@ -1,132 +1,99 @@
+// app/api/transfer/route.ts
 import { NextRequest, NextResponse } from 'next/server'
-import { currentUser } from '@clerk/nextjs/server'
-import { TransactionService } from '@/services/transaction.service'
 import { Currency } from '@prisma/client'
-import { prisma } from '@/lib/prisma'
+import { TransactionService } from '@/services/transaction.service'
+import { FXService } from '@/services/fx.service'
+import { getAuthenticatedUser, getClerkUser } from '@/lib/auth'
+import { isValidEmail } from '@/lib/utils'
+import {
+  unauthorized,
+  badRequest,
+  internalServerError,
+} from '@/lib/response'
+
+const VALID_CURRENCIES = new Set(Object.values(Currency))
+
+function isValidCurrency(value: unknown): value is Currency {
+  return typeof value === 'string' && VALID_CURRENCIES.has(value as Currency)
+}
+
+function parsePositiveFloat(value: string | null): number | null {
+  if (!value) return null
+  const n = parseFloat(value)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
 
 export async function POST(request: NextRequest) {
   try {
-    // Get authenticated user from Clerk
-    const clerkUser = await currentUser()
-    
-    if (!clerkUser) {
-      return NextResponse.json(
-        { error: 'Unauthorized' },
-        { status: 401 }
-      )
-    }
+    const user = await getAuthenticatedUser()
+    if (!user) return unauthorized()
 
-    // Get user from database
-    const user = await prisma.user.findUnique({
-      where: { clerkId: clerkUser.id },
-    })
-
-    if (!user) {
-      return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
-      )
-    }
-
-    // Parse request body
     const body = await request.json()
-    const {
-      recipientEmail,
-      fromCurrency,
-      toCurrency,
-      amount,
-      idempotencyKey,
-    } = body
+    const { recipientEmail, fromCurrency, toCurrency, amount, idempotencyKey } = body
 
-    // Validate inputs
-    if (!recipientEmail || !fromCurrency || !toCurrency || !amount) {
-      return NextResponse.json(
-        { error: 'Missing required fields' },
-        { status: 400 }
-      )
+    if (!recipientEmail || !fromCurrency || !toCurrency || amount == null) {
+      return badRequest('Missing required fields')
     }
 
-    if (amount <= 0) {
-      return NextResponse.json(
-        { error: 'Amount must be greater than 0' },
-        { status: 400 }
-      )
+    if (!isValidEmail(recipientEmail)) {
+      return badRequest('Invalid recipient email')
+    }
+
+    const parsedAmount = Number(amount)
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return badRequest('Amount must be greater than 0')
+    }
+
+    if (!isValidCurrency(fromCurrency) || !isValidCurrency(toCurrency)) {
+      return badRequest('Invalid currency')
     }
 
     if (user.email === recipientEmail) {
-      return NextResponse.json(
-        { error: 'Cannot send money to yourself' },
-        { status: 400 }
-      )
+      return badRequest('Cannot send money to yourself')
     }
 
-    // Process transfer
     const result = await TransactionService.processTransfer({
       senderUserId: user.id,
       recipientEmail,
-      fromCurrency: fromCurrency as Currency,
-      toCurrency: toCurrency as Currency,
-      amount: parseFloat(amount),
-      idempotencyKey,
+      fromCurrency,
+      toCurrency,
+      amount: parsedAmount,
+      idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : undefined,
     })
 
     if (!result.success) {
-      return NextResponse.json(
-        { error: result.error },
-        { status: 400 }
-      )
+      return badRequest(result.error ?? 'Transfer failed')
     }
 
     return NextResponse.json({
       success: true,
-      data: result.transaction || result.pendingTransfer,
+      transaction: result.transaction ?? result.pendingTransfer,
     })
-  } catch (error: any) {
-    console.error('Transfer API error:', error)
-    return NextResponse.json(
-      { error: error.message || 'Internal server error' },
-      { status: 500 }
-    )
+  } catch (error) {
+    console.error('Transfer failed:', { error })
+    return internalServerError()
   }
 }
 
-// Get transfer preview (calculate fees and FX)
 export async function GET(request: NextRequest) {
   try {
-    const clerkUser = await currentUser()
-    
-    if (!clerkUser) {
-      return NextResponse.json(
-        { error: 'Unauthorized' },
-        { status: 401 }
-      )
-    }
+    const clerkUser = await getClerkUser()
+    if (!clerkUser) return unauthorized()
 
     const { searchParams } = new URL(request.url)
-    const fromCurrency = searchParams.get('fromCurrency') as Currency
-    const toCurrency = searchParams.get('toCurrency') as Currency
-    const amount = parseFloat(searchParams.get('amount') || '0')
+    const fromCurrency = searchParams.get('fromCurrency')
+    const toCurrency   = searchParams.get('toCurrency')
+    const amount       = parsePositiveFloat(searchParams.get('amount'))
 
-    if (!fromCurrency || !toCurrency || !amount) {
-      return NextResponse.json(
-        { error: 'Missing required parameters' },
-        { status: 400 }
-      )
+    if (!isValidCurrency(fromCurrency) || !isValidCurrency(toCurrency) || !amount) {
+      return badRequest('Missing or invalid parameters')
     }
 
-    const { FXService } = await import('@/services/fx.service')
-    const preview = await FXService.getTransferPreview(
-      fromCurrency,
-      toCurrency,
-      amount
-    )
+    const preview = await FXService.getTransferPreview(fromCurrency, toCurrency, amount)
 
     return NextResponse.json(preview)
-  } catch (error: any) {
-    console.error('Transfer preview error:', error)
-    return NextResponse.json(
-      { error: error.message || 'Internal server error' },
-      { status: 500 }
-    )
+  } catch (error) {
+    console.error('Transfer preview failed:', { error })
+    return internalServerError()
   }
 }

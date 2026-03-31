@@ -63,6 +63,23 @@ export interface Transaction {
   }
 }
 
+export interface PendingTransfer {
+  id: string
+  senderUserId: string
+  recipientEmail: string
+  currency: Currency
+  amount: number
+  status: string
+  claimedAt?: Date | null
+  createdAt: Date
+  expiresAt: Date
+  sender?: {
+    id: string
+    email: string
+    name: string
+  }
+}
+
 // FX Types
 export interface FXRate {
   fromCurrency: Currency
@@ -105,7 +122,7 @@ export interface Notification {
 }
 
 // API Response Types
-export interface ApiResponse<T = any> {
+export interface ApiResponse<T = unknown> {
   success: boolean
   data?: T
   error?: string

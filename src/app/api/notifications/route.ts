@@ -1,70 +1,54 @@
+// app/api/notifications/route.ts
 import { NextRequest, NextResponse } from 'next/server'
-import { currentUser } from '@clerk/nextjs/server'
 import { NotificationService } from '@/services/notification.service'
-import { prisma } from '@/lib/prisma'
+import { getAuthenticatedUser } from '@/lib/auth'
+import {
+  unauthorized,
+  forbidden,
+  badRequest,
+  internalServerError,
+} from '@/lib/response'
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    const clerkUser = await currentUser()
-    
-    if (!clerkUser) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const user = await prisma.user.findUnique({
-      where: { clerkId: clerkUser.id },
-    })
-
-    if (!user) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 })
-    }
+    const user = await getAuthenticatedUser()
+    if (!user) return unauthorized()
 
     const notifications = await NotificationService.getUserNotifications(user.id)
-    const unreadCount = await NotificationService.getUnreadCount(user.id)
+    const unreadCount   = notifications.filter((n) => !n.isRead).length
 
     return NextResponse.json({ notifications, unreadCount })
-  } catch (error: any) {
-    return NextResponse.json(
-      { error: error.message || 'Internal server error' },
-      { status: 500 }
-    )
+  } catch (error) {
+    console.error('Notifications fetch failed:', { error })
+    return internalServerError()
   }
 }
 
 export async function PATCH(request: NextRequest) {
   try {
-    const clerkUser = await currentUser()
-    
-    if (!clerkUser) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser()
+    if (!user) return unauthorized()
 
     const body = await request.json()
-    const { notificationId, markAllRead } = body
 
-    if (markAllRead) {
-      const user = await prisma.user.findUnique({
-        where: { clerkId: clerkUser.id },
-      })
-
-      if (!user) {
-        return NextResponse.json({ error: 'User not found' }, { status: 404 })
-      }
-
+    if (body.markAllRead === true) {
       await NotificationService.markAllAsRead(user.id)
       return NextResponse.json({ success: true })
     }
 
-    if (notificationId) {
-      await NotificationService.markAsRead(notificationId)
-      return NextResponse.json({ success: true })
+    const { notificationId } = body
+
+    if (typeof notificationId !== 'string' || !notificationId) {
+      return badRequest('notificationId must be a non-empty string')
     }
 
-    return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
-  } catch (error: any) {
-    return NextResponse.json(
-      { error: error.message || 'Internal server error' },
-      { status: 500 }
-    )
+    const owned = await NotificationService.belongsToUser(notificationId, user.id)
+    if (!owned) return forbidden()
+
+    await NotificationService.markAsRead(notificationId)
+    return NextResponse.json({ success: true })
+  } catch (error) {
+    console.error('Notification update failed:', { error })
+    return internalServerError()
   }
 }

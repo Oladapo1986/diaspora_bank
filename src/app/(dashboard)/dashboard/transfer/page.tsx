@@ -1,12 +1,10 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
-import { useUser } from '@clerk/nextjs'
 import { useRouter } from 'next/navigation'
 import { 
   Send, 
   Loader2, 
-  ArrowRight, 
   Info,
   CheckCircle,
   AlertCircle
@@ -15,7 +13,6 @@ import { formatCurrency, generateIdempotencyKey } from '@/lib/utils'
 import type { TransferPreview, Currency } from '@/types'
 
 export default function TransferPage() {
-  const { user } = useUser()
   const router = useRouter()
   
   const [formData, setFormData] = useState({
@@ -35,9 +32,31 @@ export default function TransferPage() {
 
   // Fetch preview when amount or currencies change
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const timer = setTimeout(async () => {
       if (formData.amount && parseFloat(formData.amount) > 0) {
-        fetchPreview()
+        setLoading(true)
+        setError('')
+
+        try {
+          const params = new URLSearchParams({
+            fromCurrency: formData.fromCurrency,
+            toCurrency: formData.toCurrency,
+            amount: formData.amount,
+          })
+
+          const res = await fetch(`/api/transfer?${params}`)
+          const data = await res.json()
+
+          if (res.ok) {
+            setPreview(data)
+          } else {
+            setError(data.error || 'Failed to fetch preview')
+          }
+        } catch {
+          setError('Failed to calculate conversion')
+        } finally {
+          setLoading(false)
+        }
       } else {
         setPreview(null)
       }
@@ -45,32 +64,6 @@ export default function TransferPage() {
 
     return () => clearTimeout(timer)
   }, [formData.amount, formData.fromCurrency, formData.toCurrency])
-
-  const fetchPreview = async () => {
-    setLoading(true)
-    setError('')
-    
-    try {
-      const params = new URLSearchParams({
-        fromCurrency: formData.fromCurrency,
-        toCurrency: formData.toCurrency,
-        amount: formData.amount,
-      })
-      
-      const res = await fetch(`/api/transfer?${params}`)
-      const data = await res.json()
-      
-      if (res.ok) {
-        setPreview(data)
-      } else {
-        setError(data.error || 'Failed to fetch preview')
-      }
-    } catch (err) {
-      setError('Failed to calculate conversion')
-    } finally {
-      setLoading(false)
-    }
-  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -98,7 +91,7 @@ export default function TransferPage() {
       } else {
         setError(data.error || 'Transfer failed')
       }
-    } catch (err) {
+    } catch {
       setError('Failed to process transfer')
     } finally {
       setSending(false)

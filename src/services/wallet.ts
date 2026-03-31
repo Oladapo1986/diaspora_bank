@@ -1,12 +1,12 @@
 import { prisma } from '@/lib/prisma'
-import { Currency } from '@prisma/client'
+import { Currency, Prisma } from '@prisma/client'
 
 export class WalletService {
   /**
    * Get all wallets for a user
    */
   static async getUserWallets(userId: string) {
-    return await prisma.wallet.findMany({
+    return prisma.wallet.findMany({
       where: { userId },
       orderBy: { currency: 'asc' },
     })
@@ -16,7 +16,7 @@ export class WalletService {
    * Get a specific wallet
    */
   static async getWallet(userId: string, currency: Currency) {
-    return await prisma.wallet.findUnique({
+    return prisma.wallet.findUnique({
       where: {
         userId_currency: {
           userId,
@@ -39,20 +39,18 @@ export class WalletService {
    */
   static async createUserWallets(userId: string) {
     const currencies = Object.values(Currency)
-    const wallets = []
 
-    for (const currency of currencies) {
-      const wallet = await prisma.wallet.create({
-        data: {
-          userId,
-          currency,
-          balance: 0,
-        },
-      })
-      wallets.push(wallet)
-    }
-
-    return wallets
+    return Promise.all(
+      currencies.map((currency) =>
+        prisma.wallet.create({
+          data: {
+            userId,
+            currency,
+            balance: 0,
+          },
+        })
+      )
+    )
   }
 
   /**
@@ -63,24 +61,33 @@ export class WalletService {
     userId: string,
     currency: Currency,
     amount: number,
-    operation: 'add' | 'subtract'
+    operation: 'add' | 'subtract',
+    tx?: Prisma.TransactionClient
   ) {
-    const wallet = await this.getWallet(userId, currency)
-    
+    const client = tx ?? prisma
+    const wallet = await client.wallet.findUnique({
+      where: {
+        userId_currency: {
+          userId,
+          currency,
+        },
+      },
+    })
+
     if (!wallet) {
       throw new Error(`Wallet not found for user ${userId} and currency ${currency}`)
     }
 
     const currentBalance = parseFloat(wallet.balance.toString())
-    const newBalance = operation === 'add' 
-      ? currentBalance + amount 
+    const newBalance = operation === 'add'
+      ? currentBalance + amount
       : currentBalance - amount
 
     if (newBalance < 0) {
       throw new Error('Insufficient balance')
     }
 
-    return await prisma.wallet.update({
+    return client.wallet.update({
       where: {
         userId_currency: {
           userId,

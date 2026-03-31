@@ -1,9 +1,15 @@
 import { prisma } from '@/lib/prisma'
 import { Currency, TransactionStatus, FeeType, EntryType } from '@prisma/client'
+import type { PendingTransfer as PendingTransferModel } from '@prisma/client'
 import { WalletService } from './wallet'
 import { FXService } from './fx.service'
 import { NotificationService } from './notification.service'
 import { generateIdempotencyKey } from '@/lib/utils'
+
+const PENDING_TRANSFER_STATUS = {
+  UNCLAIMED: 'UNCLAIMED',
+  CLAIMED: 'CLAIMED',
+} as const
 
 export interface TransferRequest {
   senderUserId: string
@@ -16,8 +22,8 @@ export interface TransferRequest {
 
 export interface TransferResult {
   success: boolean
-  transaction?: any
-  pendingTransfer?: any
+  transaction?: unknown
+  pendingTransfer?: PendingTransferModel
   error?: string
 }
 
@@ -36,86 +42,42 @@ export class TransactionService {
     } = request
 
     try {
-      // Check for duplicate transaction
-      const existingTx = await prisma.transaction.findUnique({
-        where: { idempotencyKey },
-      })
+      await this.assertUniqueTransaction(idempotencyKey)
 
-      if (existingTx) {
-        return {
-          success: false,
-          error: 'Duplicate transaction detected',
-        }
-      }
-
-      // Get sender
-      const sender = await prisma.user.findUnique({
-        where: { id: senderUserId },
-      })
-
+      const sender = await this.getUserById(senderUserId)
       if (!sender) {
-        return { success: false, error: 'Sender not found' }
+        return this.createFailure('Sender not found')
       }
 
-      // Check KYC limits
       const limitCheck = await this.checkTransactionLimits(senderUserId, amount, fromCurrency)
       if (!limitCheck.allowed) {
-        return { success: false, error: limitCheck.reason }
+        return this.createFailure(limitCheck.reason ?? 'Transfer not allowed')
       }
 
-      // Check sender balance
-      const hasSufficientBalance = await WalletService.hasSufficientBalance(
-        senderUserId,
-        fromCurrency,
-        amount
-      )
-
-      if (!hasSufficientBalance) {
-        return { success: false, error: 'Insufficient balance' }
+      const hasBalance = await WalletService.hasSufficientBalance(senderUserId, fromCurrency, amount)
+      if (!hasBalance) {
+        return this.createFailure('Insufficient balance')
       }
 
-      // Find recipient
       const recipient = await prisma.user.findUnique({
         where: { email: recipientEmail },
       })
 
-      // Calculate FX conversion
-      const conversion = await FXService.calculateConversion(
-        fromCurrency,
-        toCurrency,
-        amount
-      )
-
-      // Calculate fees
+      const conversion = await FXService.calculateConversion(fromCurrency, toCurrency, amount)
       const feeCalc = await FXService.calculateFee(amount, fromCurrency, fromCurrency, toCurrency)
 
-      // Recipient doesn't exist - create pending transfer
       if (!recipient) {
-        const pendingTransfer = await this.createPendingTransfer({
+        return this.createPendingTransferForMissingRecipient({
           senderUserId,
           recipientEmail,
-          currency: toCurrency,
-          amount: conversion.toAmount,
+          senderCurrency: fromCurrency,
+          pendingCurrency: toCurrency,
+          pendingAmount: conversion.toAmount,
+          totalDebit: feeCalc.totalAmount,
+          originalAmount: amount,
         })
-
-        // Debit sender's wallet
-        await WalletService.updateBalance(senderUserId, fromCurrency, feeCalc.totalAmount, 'subtract')
-
-        // Send notification
-        await NotificationService.sendNotification({
-          userId: senderUserId,
-          type: 'PENDING_TRANSFER',
-          title: 'Transfer Pending',
-          message: `Transfer of ${amount} ${fromCurrency} to ${recipientEmail} is pending. They will receive it when they sign up.`,
-        })
-
-        return {
-          success: true,
-          pendingTransfer,
-        }
       }
 
-      // Recipient exists - process transaction
       const transaction = await this.executeTransaction({
         senderUserId,
         recipientUserId: recipient.id,
@@ -134,11 +96,11 @@ export class TransactionService {
         success: true,
         transaction,
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Transfer error:', error)
       return {
         success: false,
-        error: error.message || 'Transfer failed',
+        error: error instanceof Error ? error.message : 'Transfer failed',
       }
     }
   }
@@ -174,7 +136,7 @@ export class TransactionService {
     } = params
 
     // Use Prisma transaction for atomicity
-    return await prisma.$transaction(async (tx) => {
+    return prisma.$transaction(async (tx) => {
       // Get sender and recipient wallets before transaction
       const senderWallet = await tx.wallet.findUnique({
         where: {
@@ -328,19 +290,94 @@ export class TransactionService {
   }) {
     const { senderUserId, recipientEmail, currency, amount } = params
 
-    return await prisma.pendingTransfer.create({
+    return prisma.pendingTransfer.create({
       data: {
         senderUserId,
         recipientEmail,
         currency,
         amount,
-        status: 'UNCLAIMED',
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days
+        status: PENDING_TRANSFER_STATUS.UNCLAIMED,
+        expiresAt: this.getPendingTransferExpiry(),
       },
       include: {
         sender: true,
       },
     })
+  }
+
+  private static createFailure(error: string): TransferResult {
+    return { success: false, error }
+  }
+
+  private static async assertUniqueTransaction(idempotencyKey: string) {
+    const existingTx = await prisma.transaction.findUnique({
+      where: { idempotencyKey },
+    })
+
+    if (existingTx) {
+      throw new Error('Duplicate transaction detected')
+    }
+  }
+
+  private static async getUserById(userId: string) {
+    return prisma.user.findUnique({
+      where: { id: userId },
+    })
+  }
+
+  private static getPendingTransferExpiry(days = 30) {
+    return new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+  }
+
+  private static async createPendingTransferForMissingRecipient(params: {
+    senderUserId: string
+    recipientEmail: string
+    senderCurrency: Currency
+    pendingCurrency: Currency
+    pendingAmount: number
+    totalDebit: number
+    originalAmount: number
+  }): Promise<TransferResult> {
+    const {
+      senderUserId,
+      recipientEmail,
+      senderCurrency,
+      pendingCurrency,
+      pendingAmount,
+      totalDebit,
+      originalAmount,
+    } = params
+
+    const pendingTransfer = await prisma.$transaction(async (tx) => {
+      const created = await tx.pendingTransfer.create({
+        data: {
+          senderUserId,
+          recipientEmail,
+          currency: pendingCurrency,
+          amount: pendingAmount,
+          status: PENDING_TRANSFER_STATUS.UNCLAIMED,
+          expiresAt: this.getPendingTransferExpiry(),
+        },
+        include: {
+          sender: true,
+        },
+      })
+
+      await WalletService.updateBalance(senderUserId, senderCurrency, totalDebit, 'subtract', tx)
+      return created
+    })
+
+    await NotificationService.sendNotification({
+      userId: senderUserId,
+      type: 'PENDING_TRANSFER',
+      title: 'Transfer Pending',
+      message: `Transfer of ${originalAmount} ${senderCurrency} to ${recipientEmail} is pending. They will receive it when they sign up.`,
+    })
+
+    return {
+      success: true,
+      pendingTransfer,
+    }
   }
 
   /**
@@ -350,24 +387,35 @@ export class TransactionService {
     const pendingTransfers = await prisma.pendingTransfer.findMany({
       where: {
         recipientEmail: email,
-        status: 'UNCLAIMED',
+        status: PENDING_TRANSFER_STATUS.UNCLAIMED,
       },
     })
 
+    if (pendingTransfers.length === 0) {
+      return []
+    }
+
+    await prisma.$transaction(async (tx) => {
+      for (const pending of pendingTransfers) {
+        await WalletService.updateBalance(
+          userId,
+          pending.currency,
+          parseFloat(pending.amount.toString()),
+          'add',
+          tx
+        )
+
+        await tx.pendingTransfer.update({
+          where: { id: pending.id },
+          data: {
+            status: PENDING_TRANSFER_STATUS.CLAIMED,
+            claimedAt: new Date(),
+          },
+        })
+      }
+    })
+
     for (const pending of pendingTransfers) {
-      // Credit the new user's wallet
-      await WalletService.updateBalance(userId, pending.currency, parseFloat(pending.amount.toString()), 'add')
-
-      // Mark as claimed
-      await prisma.pendingTransfer.update({
-        where: { id: pending.id },
-        data: {
-          status: 'CLAIMED',
-          claimedAt: new Date(),
-        },
-      })
-
-      // Notify user
       await NotificationService.sendNotification({
         userId,
         type: 'PENDING_TRANSFER_CLAIMED',
@@ -383,7 +431,7 @@ export class TransactionService {
    * Get user's transaction history
    */
   static async getUserTransactions(userId: string, limit: number = 50) {
-    return await prisma.transaction.findMany({
+    return prisma.transaction.findMany({
       where: {
         OR: [
           { fromUserId: userId },
@@ -421,9 +469,7 @@ export class TransactionService {
     amount: number,
     currency: Currency
   ): Promise<{ allowed: boolean; reason?: string }> {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-    })
+    const user = await this.getUserById(userId)
 
     if (!user) {
       return { allowed: false, reason: 'User not found' }
@@ -437,18 +483,12 @@ export class TransactionService {
       return { allowed: false, reason: 'KYC limits not configured' }
     }
 
-    // Convert to USD for limit checking (simplified)
-    let amountInUSD = amount
-    if (currency !== Currency.USD) {
-      const conversion = await FXService.calculateConversion(currency, Currency.USD, amount)
-      amountInUSD = conversion.toAmount
-    }
+    const requestedAmountInUSD = await this.convertToUSD(amount, currency)
 
-    // Check daily limit
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
-    const dailyTotal = await prisma.transaction.aggregate({
+    const completedTransactions = await prisma.transaction.findMany({
       where: {
         fromUserId: userId,
         createdAt: {
@@ -456,14 +496,22 @@ export class TransactionService {
         },
         status: TransactionStatus.COMPLETED,
       },
-      _sum: {
+      select: {
+        fromCurrency: true,
         fromAmount: true,
       },
     })
 
-    const dailySpent = dailyTotal._sum.fromAmount ? parseFloat(dailyTotal._sum.fromAmount.toString()) : 0
+    const dailySpentInUSD = (
+      await Promise.all(
+        completedTransactions.map(async (tx) => {
+          const transactionAmount = parseFloat(tx.fromAmount.toString())
+          return this.convertToUSD(transactionAmount, tx.fromCurrency)
+        })
+      )
+    ).reduce((total, value) => total + value, 0)
 
-    if (dailySpent + amountInUSD > parseFloat(limits.dailyLimit.toString())) {
+    if (dailySpentInUSD + requestedAmountInUSD > parseFloat(limits.dailyLimit.toString())) {
       return {
         allowed: false,
         reason: `Daily limit exceeded. Your daily limit is ${limits.dailyLimit} USD`,
@@ -473,11 +521,20 @@ export class TransactionService {
     return { allowed: true }
   }
 
+  private static async convertToUSD(amount: number, currency: Currency) {
+    if (currency === Currency.USD) {
+      return amount
+    }
+
+    const conversion = await FXService.calculateConversion(currency, Currency.USD, amount)
+    return conversion.toAmount
+  }
+
   /**
    * Get transaction by ID
    */
   static async getTransactionById(transactionId: string) {
-    return await prisma.transaction.findUnique({
+    return prisma.transaction.findUnique({
       where: { id: transactionId },
       include: {
         sender: true,
@@ -491,7 +548,7 @@ export class TransactionService {
    * Get all transactions (admin)
    */
   static async getAllTransactions(limit: number = 100) {
-    return await prisma.transaction.findMany({
+    return prisma.transaction.findMany({
       include: {
         sender: {
           select: {

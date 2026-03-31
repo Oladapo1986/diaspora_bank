@@ -42,7 +42,7 @@ export class NotificationService {
    * Get user notifications
    */
   static async getUserNotifications(userId: string, limit: number = 20) {
-    return await prisma.notification.findMany({
+    return prisma.notification.findMany({
       where: { userId },
       orderBy: {
         createdAt: 'desc',
@@ -55,7 +55,7 @@ export class NotificationService {
    * Get unread count
    */
   static async getUnreadCount(userId: string): Promise<number> {
-    return await prisma.notification.count({
+    return prisma.notification.count({
       where: {
         userId,
         isRead: false,
@@ -64,10 +64,22 @@ export class NotificationService {
   }
 
   /**
+   * Check notification ownership
+   */
+  static async belongsToUser(notificationId: string, userId: string) {
+    const notification = await prisma.notification.findUnique({
+      where: { id: notificationId },
+      select: { userId: true },
+    })
+
+    return notification?.userId === userId
+  }
+
+  /**
    * Mark notification as read
    */
   static async markAsRead(notificationId: string) {
-    return await prisma.notification.update({
+    return prisma.notification.update({
       where: { id: notificationId },
       data: { isRead: true },
     })
@@ -77,7 +89,7 @@ export class NotificationService {
    * Mark all notifications as read
    */
   static async markAllAsRead(userId: string) {
-    return await prisma.notification.updateMany({
+    return prisma.notification.updateMany({
       where: {
         userId,
         isRead: false,
@@ -92,7 +104,7 @@ export class NotificationService {
    * Delete notification
    */
   static async deleteNotification(notificationId: string) {
-    return await prisma.notification.delete({
+    return prisma.notification.delete({
       where: { id: notificationId },
     })
   }
@@ -101,7 +113,7 @@ export class NotificationService {
    * Send welcome notification
    */
   static async sendWelcomeNotification(userId: string, userName: string) {
-    return await this.sendNotification({
+    return this.sendNotification({
       userId,
       type: 'WELCOME',
       title: 'Welcome to Diaspora Bank!',
@@ -113,15 +125,18 @@ export class NotificationService {
    * Send KYC update notification
    */
   static async sendKYCUpdateNotification(userId: string, newStatus: string) {
-    let message = ''
-    
-    if (newStatus === 'BASIC') {
-      message = 'Your KYC status has been upgraded to Basic. You can now send up to $1,000 per day.'
-    } else if (newStatus === 'FULLY_VERIFIED') {
-      message = 'Congratulations! Your KYC status is now Fully Verified. You can send up to $50,000 per day.'
+    const messages: Record<string, string> = {
+      BASIC: 'Your KYC status has been upgraded to Basic. You can now send up to $1,000 per day.',
+      FULLY_VERIFIED: 'Congratulations! Your KYC status is now Fully Verified. You can send up to $50,000 per day.',
     }
 
-    return await this.sendNotification({
+    const message = messages[newStatus]
+
+    if (!message) {
+      return null
+    }
+
+    return this.sendNotification({
       userId,
       type: 'KYC_UPDATE',
       title: 'KYC Status Updated',

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Loader2, Bell, CheckCheck, Trash2 } from 'lucide-react'
+import { Loader2, Bell, CheckCheck } from 'lucide-react'
 import { formatDate } from '@/lib/utils'
 import type { Notification } from '@/types'
 

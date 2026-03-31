@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { Currency } from '@prisma/client'
+import { Currency, FeeType, Prisma } from '@prisma/client'
 
 export interface FXConversion {
   fromCurrency: Currency
@@ -13,7 +13,7 @@ export interface FXConversion {
 
 export interface FeeCalculation {
   feeAmount: number
-  feeType: string
+  feeType: FeeType
   feeCurrency: Currency
   totalAmount: number
 }
@@ -105,7 +105,7 @@ export class FXService {
       // Default fee if no configuration found
       return {
         feeAmount: 2.50,
-        feeType: 'FLAT_FEE',
+        feeType: FeeType.FLAT_FEE,
         feeCurrency: currency,
         totalAmount: amount + 2.50,
       }
@@ -168,7 +168,7 @@ export class FXService {
     newRate: number,
     spread?: number
   ) {
-    const updateData: any = {
+    const updateData: Prisma.FXRateUpdateInput = {
       rate: newRate,
     }
 
@@ -176,7 +176,7 @@ export class FXService {
       updateData.spread = spread
     }
 
-    return await prisma.fXRate.update({
+    return prisma.fXRate.update({
       where: {
         fromCurrency_toCurrency: {
           fromCurrency,
@@ -196,7 +196,7 @@ export class FXService {
     rate: number,
     spread: number = 0.015
   ) {
-    return await prisma.fXRate.create({
+    return prisma.fXRate.create({
       data: {
         fromCurrency,
         toCurrency,

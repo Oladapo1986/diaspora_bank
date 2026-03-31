@@ -7,7 +7,6 @@ import {
   ArrowUpRight, 
   ArrowDownRight,
   Search,
-  Filter,
   Download
 } from 'lucide-react'
 import { formatCurrency, formatDate, getTransactionStatusColor } from '@/lib/utils'
@@ -26,7 +25,22 @@ export default function TransactionsPage() {
   }, [])
 
   useEffect(() => {
-    filterTransactions()
+    let filtered = [...transactions]
+
+    if (searchTerm) {
+      filtered = filtered.filter(tx =>
+        tx.recipient?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        tx.recipient?.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        tx.sender?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        tx.sender?.email.toLowerCase().includes(searchTerm.toLowerCase())
+      )
+    }
+
+    if (filterStatus !== 'ALL') {
+      filtered = filtered.filter(tx => tx.status === filterStatus)
+    }
+
+    setFilteredTransactions(filtered)
   }, [searchTerm, filterStatus, transactions])
 
   const fetchTransactions = async () => {
@@ -40,27 +54,6 @@ export default function TransactionsPage() {
     } finally {
       setLoading(false)
     }
-  }
-
-  const filterTransactions = () => {
-    let filtered = [...transactions]
-
-    // Filter by search term
-    if (searchTerm) {
-      filtered = filtered.filter(tx => 
-        tx.recipient?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        tx.recipient?.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        tx.sender?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        tx.sender?.email.toLowerCase().includes(searchTerm.toLowerCase())
-      )
-    }
-
-    // Filter by status
-    if (filterStatus !== 'ALL') {
-      filtered = filtered.filter(tx => tx.status === filterStatus)
-    }
-
-    setFilteredTransactions(filtered)
   }
 
   const getTransactionType = (tx: Transaction) => {

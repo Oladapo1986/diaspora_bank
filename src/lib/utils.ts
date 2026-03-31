@@ -1,6 +1,26 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
 
+const currencyFormatters: Record<string, Intl.NumberFormat> = {
+  USD: new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }),
+  GBP: new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }),
+  EUR: new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }),
+  CAD: new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }),
+  AUD: new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' }),
+  AED: new Intl.NumberFormat('ar-AE', { style: 'currency', currency: 'AED' }),
+  NGN: new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }),
+}
+
+const currencySymbols: Record<string, string> = {
+  USD: '$',
+  GBP: '£',
+  EUR: '€',
+  CAD: 'CA$',
+  AUD: 'A$',
+  AED: 'د.إ',
+  NGN: '₦',
+}
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
@@ -8,37 +28,17 @@ export function cn(...inputs: ClassValue[]) {
 // Currency formatting
 export function formatCurrency(amount: number | string, currency: string): string {
   const numAmount = typeof amount === 'string' ? parseFloat(amount) : amount
-  
-  const formatters: Record<string, Intl.NumberFormat> = {
-    USD: new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }),
-    GBP: new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }),
-    EUR: new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }),
-    CAD: new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }),
-    AUD: new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' }),
-    AED: new Intl.NumberFormat('ar-AE', { style: 'currency', currency: 'AED' }),
-    NGN: new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }),
-  }
-  
-  return formatters[currency]?.format(numAmount) || `${currency} ${numAmount.toFixed(2)}`
+  return currencyFormatters[currency]?.format(numAmount) || `${currency} ${numAmount.toFixed(2)}`
 }
 
 // Currency symbol
 export function getCurrencySymbol(currency: string): string {
-  const symbols: Record<string, string> = {
-    USD: '$',
-    GBP: '£',
-    EUR: '€',
-    CAD: 'CA$',
-    AUD: 'A$',
-    AED: 'د.إ',
-    NGN: '₦',
-  }
-  return symbols[currency] || currency
+  return currencySymbols[currency] || currency
 }
 
 // Generate idempotency key
 export function generateIdempotencyKey(): string {
-  return `idem_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+  return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
 }
 
 // Validate email
